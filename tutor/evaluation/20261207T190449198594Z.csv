@@ -1,0 +1,2 @@
+model     , time_utc                        , dataset        , dialogues, turns, action_accuracy   , mode_accuracy, tool_accuracy     , vocabulary_write_accuracy, error_precision, error_recall, error_f1           , mean_response_seconds, total_tokens
+GigaChat-2, 2026-12-07T19:04:49.198594+00:00, dialogues.jsonl,         8,    21, 0.9523809523809523,           1.0, 0.9523809523809523,                      0.75,            0.25,          0.2, 0.22222222222222224,    0.5071692621907763,         2776
