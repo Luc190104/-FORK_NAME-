@@ -9,5 +9,9 @@
 
 ## Для разработки
 Глобальное описание проекта /docs/general_specification.md
+
 Описание структуры репозитория /docs/rep_struct.md
+
 Примеры, как должно работать /docs/examples.md
+
+[Работа с ветками](docs/branches.md)
