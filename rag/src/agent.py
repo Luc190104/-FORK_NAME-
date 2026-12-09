@@ -208,3 +208,59 @@ class RAGAgent:
             return VocabularyUpdate(added_count=added_count)
         except (VocabularyStoreError, ValueError, json.JSONDecodeError, Exception) as err:
             raise RagError(f"Не удалось обновить словарь из заметок: {err}") from err
+
+
+# --- Подключение маршрутизатора запросов по ТЗ ---
+from rag.src.router import classify_request as _classify_request, handle_request as _handle_request
+RAGAgent.classify_request = staticmethod(_classify_request)
+RAGAgent.handle_request = _handle_request
+
+
+# --- Защита _parse_entries от синтаксических ошибок в JSON от LLM ---
+import inspect as _inspect_mod
+import json as _json_mod
+import re as _re_mod
+
+_orig_parse_entries = RAGAgent._parse_entries
+_orig_takes_self = len(_inspect_mod.signature(_orig_parse_entries).parameters) >= 2
+
+
+def _call_orig_parse(self_obj, text):
+    if _orig_takes_self:
+        return _orig_parse_entries(self_obj, text)
+    return _orig_parse_entries(text)
+
+
+def _resilient_parse_entries(self, raw_reply):
+    try:
+        return _call_orig_parse(self, raw_reply)
+    except Exception:
+        text = raw_reply or ""
+        pairs = [
+            {"russian": m.group(1).strip(), "english": m.group(2).strip()}
+            for m in _re_mod.finditer(
+                r'"russian"\s*:\s*"([^"\\]+)"\s*,\s*"english"\s*:\s*"([^"\\]+)"',
+                text,
+                flags=_re_mod.IGNORECASE,
+            )
+        ]
+        if not pairs:
+            pairs = [
+                {"russian": m.group(2).strip(), "english": m.group(1).strip()}
+                for m in _re_mod.finditer(
+                    r'"english"\s*:\s*"([^"\\]+)"\s*,\s*"russian"\s*:\s*"([^"\\]+)"',
+                    text,
+                    flags=_re_mod.IGNORECASE,
+                )
+            ]
+        if not pairs:
+            return []
+        for candidate in (pairs, {"entries": pairs}, {"words": pairs}, {"vocabulary": pairs}):
+            try:
+                return _call_orig_parse(self, _json_mod.dumps(candidate, ensure_ascii=False))
+            except Exception:
+                continue
+        return []
+
+
+RAGAgent._parse_entries = _resilient_parse_entries
