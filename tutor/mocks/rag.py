@@ -1,5 +1,7 @@
-from shared.contracts.rag import SentenceMatch, VocabularyUpdate
-from shared.database.vocabulary import VocabularyEntry
+import json
+import re
+
+from database.vocabulary import VocabularyEntry, VocabularyStoreError
 
 
 class MockRag:
@@ -11,22 +13,28 @@ class MockRag:
 
     def __init__(self, store):
         self.store = store
-        self.directories = ()
 
-    def list_topics(self, limit=5):
-        if limit < 1:
-            raise ValueError("limit must be positive")
-        return tuple(self.sentences)[:limit]
-
-    def find_sentence(self, topic):
-        if not topic.strip():
-            raise ValueError("topic must not be blank")
-        text = self.sentences.get(topic)
-        return SentenceMatch(text, "mock/notes.md") if text else None
-
-    def refresh_vocabulary(self):
-        entries = tuple(VocabularyEntry(ru, en) for ru, en in [
-            ("устройство", "device"), ("обнимать", "hug"), ("процессор", "processor"),
-            ("звезда", "star"), ("галстук", "tie"),
-        ])
-        return VocabularyUpdate(self.store.add_entries(entries))
+    def request(self, message: str) -> str:
+        limit = re.fullmatch(r"List up to ([1-9][0-9]*) topics from my PKM\.", message)
+        sentence = re.fullmatch(r"Find a Russian sentence in my PKM for this topic: (.+)", message)
+        if limit:
+            topics = list(self.sentences)[:int(limit[1])]
+            result = {"status": "ok", "topics": topics} if topics else {"status": "not_found"}
+        elif sentence:
+            text = self.sentences.get(sentence[1])
+            result = (
+                {"status": "ok", "sentence": text, "source_path": "/mock/notes.md"}
+                if text else {"status": "not_found"}
+            )
+        elif message == "Refresh the vocabulary from my PKM.":
+            entries = tuple(VocabularyEntry(ru, en) for ru, en in [
+                ("устройство", "device"), ("обнимать", "hug"), ("процессор", "processor"),
+                ("звезда", "star"), ("галстук", "tie"),
+            ])
+            try:
+                result = {"status": "ok", "added_count": self.store.add_entries(entries)}
+            except VocabularyStoreError:
+                result = {"status": "error", "error": "Vocabulary storage failed."}
+        else:
+            result = {"status": "error", "error": "Unknown request."}
+        return json.dumps(result, ensure_ascii=False)

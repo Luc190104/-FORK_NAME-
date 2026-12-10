@@ -8,15 +8,73 @@ import sqlite3
 from tempfile import TemporaryDirectory
 from time import perf_counter
 
-from shared.database.sqlite_vocabulary import SQLiteVocabularyStore
+from database.sqlite_vocabulary import SQLiteVocabularyStore
 from tutor.mocks.rag import MockRag
-from tutor.src.agent import Turn, Tutor
+from contracts import Turn
+from database.vocabulary import VocabularyStoreError
+from tutor.src.agent import Tutor
 from tutor.src.gigachat import GigaChat
 
 ROOT = Path(__file__).resolve().parents[1]
 DATASET = ROOT / "datasets/dialogues.jsonl"
 MODES = {"cards", "translation", "reasoning"}
-VOCAB_ACTIONS = {"refresh", "add", "accept"}
+VOCAB_ACTIONS = {"add", "accept", "store_error"}
+MIN_CASES = 100
+
+
+def check_coverage(dataset):
+    steps = [step for case in dataset for step in case["steps"]]
+    counts = {
+        "action": len(steps),
+        "add_call": len(steps),
+        "add_call_positive": sum(step["action"] in VOCAB_ACTIONS for step in steps),
+        "add_call_negative": sum(step["action"] not in VOCAB_ACTIONS for step in steps),
+        "mode": sum(step["action"] in MODES for step in steps),
+        "vocabulary_write": sum("added" in step for step in steps),
+        "dependency_error": sum("failure_message" in step for step in steps),
+    }
+    for kind in ("grammar", "lexical"):
+        counts[f"{kind}_answer"] = sum(
+            any(error[0] == kind for error in step.get("errors", ())) for step in steps
+        )
+    ids = {case["id"] for case in dataset}
+    if len(ids) != len(dataset):
+        raise ValueError("Dialogue identifiers must be unique")
+    insufficient = {metric: count for metric, count in counts.items() if count < MIN_CASES}
+    if insufficient:
+        raise ValueError(f"Fewer than {MIN_CASES} cases for: {insufficient}")
+    return counts
+
+
+class ObservedStore(SQLiteVocabularyStore):
+    def __init__(self, path, failure=None):
+        super().__init__(path)
+        self.failure = failure
+        self.writes = 0
+
+    def add_entries(self, entries):
+        self.writes += 1
+        if self.failure == "store":
+            raise VocabularyStoreError("Simulated write failure")
+        return super().add_entries(entries)
+
+
+class ObservedRag(MockRag):
+    def __init__(self, store, failure=None):
+        super().__init__(store)
+        self.failure = failure
+        self.writes = 0
+
+    def request(self, message):
+        if self.failure == "rag" or (
+            self.failure == "rag_sentence" and message.startswith("Find a Russian sentence")
+        ):
+            return json.dumps({"status": "error", "error": "Simulated RAG failure"})
+        writes_before = self.store.writes
+        try:
+            return super().request(message)
+        finally:
+            self.writes += self.store.writes - writes_before
 
 
 def ratio(numerator, denominator):
@@ -34,20 +92,27 @@ def matches(gold, prediction):
 
 
 def main():
+    dataset = [json.loads(line) for line in DATASET.read_text(encoding="utf-8").splitlines() if line.strip()]
+    coverage = check_coverage(dataset)
     timestamp = datetime.now(timezone.utc)
     model = GigaChat()
     modes = tools = writes = turns = 0
     mode_hits = tool_hits = write_hits = action_hits = 0
-    correct_errors = expected_errors = reported_errors = 0
+    error_counts = {kind: [0, 0, 0] for kind in ("grammar", "lexical")}
+    failure_cases = failure_hits = 0
     elapsed = 0.0
     format_errors = 0
-    dataset = [json.loads(line) for line in DATASET.read_text().splitlines() if line.strip()]
     with TemporaryDirectory() as directory:
         for case in dataset:
             path = Path(directory) / f"{case['id']}.sqlite"
-            store = SQLiteVocabularyStore(path)
-            agent = Tutor(model, MockRag(store), store)
+            store = ObservedStore(path, case.get("failure"))
+            rag = ObservedRag(store, case.get("failure"))
+            if "sentence" in case:
+                rag.sentences = {"Программирование": case["sentence"]}
+            agent = Tutor(model, rag, store)
             for step in case["steps"]:
+                writes_before = store.writes
+                rag_writes_before = rag.writes
                 start = perf_counter()
                 try:
                     turn = agent.reply(step["message"])
@@ -59,9 +124,13 @@ def main():
                 expected = step["action"]
                 action_hits += turn.action == expected
                 tools += 1
-                tool_hits += (turn.action if turn.action in VOCAB_ACTIONS else None) == (
-                    expected if expected in VOCAB_ACTIONS else None
-                )
+                direct_writes = store.writes - writes_before - (rag.writes - rag_writes_before)
+                tool_hits += direct_writes == int(expected in VOCAB_ACTIONS)
+                if "failure_message" in step:
+                    failure_cases += 1
+                    failure_hits += (
+                        turn.action == expected and step["failure_message"] in turn.text.casefold()
+                    )
                 if expected in MODES:
                     modes += 1
                     mode_hits += turn.action == expected
@@ -76,23 +145,40 @@ def main():
                     write_hits += correct
                 if "errors" in step:
                     remaining = step["errors"].copy()
-                    expected_errors += len(remaining)
-                    reported_errors += len(turn.mistakes)
+                    for kind, _ in remaining:
+                        error_counts[kind][1] += 1
                     for mistake in turn.mistakes:
+                        counts = error_counts[mistake["kind"]]
+                        counts[2] += 1
                         for error in remaining:
                             if matches(error, mistake):
-                                correct_errors += 1
+                                counts[0] += 1
                                 remaining.remove(error)
                                 break
                 print(case["id"], expected, turn.action, flush=True)
-    precision = ratio(correct_errors, reported_errors)
-    recall = ratio(correct_errors, expected_errors)
+    def error_metrics(label, counts):
+        correct, expected, reported = counts
+        precision = ratio(correct, reported)
+        recall = ratio(correct, expected)
+        return {
+            f"{label}_precision": precision,
+            f"{label}_recall": recall,
+            f"{label}_f1": ratio(2 * precision * recall, precision + recall),
+            f"{label}_expected": expected,
+            f"{label}_reported": reported,
+        }
+
     metrics = {
         "model": model.model, "time_utc": timestamp.isoformat(), "dataset": DATASET.name,
         "dialogues": len(dataset), "turns": turns, "format_errors": format_errors, "action_accuracy": ratio(action_hits, turns),
-        "mode_accuracy": ratio(mode_hits, modes), "tool_accuracy": ratio(tool_hits, tools),
-        "vocabulary_write_accuracy": ratio(write_hits, writes), "error_precision": precision,
-        "error_recall": recall, "error_f1": ratio(2 * precision * recall, precision + recall),
+        "mode_accuracy": ratio(mode_hits, modes),
+        "add_call_accuracy": ratio(tool_hits, tools),
+        "vocabulary_write_accuracy": ratio(write_hits, writes),
+        "dependency_error_accuracy": ratio(failure_hits, failure_cases),
+        **{f"{metric}_cases": count for metric, count in coverage.items()},
+        **error_metrics("error", tuple(map(sum, zip(*error_counts.values())))),
+        **error_metrics("grammar", error_counts["grammar"]),
+        **error_metrics("lexical", error_counts["lexical"]),
         "mean_response_seconds": ratio(elapsed, turns), "total_tokens": model.tokens,
     }
     path = ROOT / "evaluation" / f"{timestamp:%Y%m%dT%H%M%S%fZ}.csv"

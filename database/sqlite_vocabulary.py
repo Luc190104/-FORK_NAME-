@@ -25,6 +25,12 @@ class SQLiteVocabularyStore:
                     UNIQUE (russian, english)
                 )
             """)
+            connection.execute("""
+                CREATE TABLE IF NOT EXISTS daily_reviews (
+                    review_on TEXT PRIMARY KEY,
+                    issued_count INTEGER NOT NULL
+                )
+            """)
 
     @contextmanager
     def _transaction(self) -> Iterator[sqlite3.Connection]:
@@ -54,18 +60,30 @@ class SQLiteVocabularyStore:
             """, rows)
             return cursor.rowcount
 
-    def take_due(self, *, today: date, limit: int = 5) -> tuple[VocabularyEntry, ...]:
+    def has_entries(self) -> bool:
+        with self._transaction() as connection:
+            return connection.execute("SELECT 1 FROM vocabulary LIMIT 1").fetchone() is not None
+
+    def take_due(
+        self, *, today: date, limit: int = 5, cap_per_day: bool = False,
+    ) -> tuple[VocabularyEntry, ...]:
         if limit < 1:
             raise ValueError("limit must be at least one")
 
         with self._transaction() as connection:
+            review_on = today.isoformat()
+            if cap_per_day:
+                issued = connection.execute(
+                    "SELECT issued_count FROM daily_reviews WHERE review_on = ?", (review_on,),
+                ).fetchone()
+                limit = max(0, limit - issued[0]) if issued else limit
             rows = connection.execute("""
                 SELECT id, russian, english, review_count
                 FROM vocabulary
                 WHERE COALESCE(next_review_on, added_on) <= ?
                 ORDER BY COALESCE(next_review_on, added_on), id
                 LIMIT ?
-            """, (today.isoformat(), limit)).fetchall()
+            """, (review_on, limit)).fetchall()
 
             updates = []
             for entry_id, russian, english, review_count in rows:
@@ -73,7 +91,7 @@ class SQLiteVocabularyStore:
                 # Round 2.5 * review_count + 1 to the nearest day, with halves up.
                 interval_days = (5 * review_count + 3) // 2
                 next_review = today + timedelta(days=interval_days)
-                updates.append((today.isoformat(), next_review.isoformat(), review_count, entry_id))
+                updates.append((review_on, next_review.isoformat(), review_count, entry_id))
 
             connection.executemany("""
                 UPDATE vocabulary
@@ -82,4 +100,10 @@ class SQLiteVocabularyStore:
                     review_count = ?
                 WHERE id = ?
             """, updates)
+            if rows:
+                connection.execute("""
+                    INSERT INTO daily_reviews (review_on, issued_count) VALUES (?, ?)
+                    ON CONFLICT (review_on) DO UPDATE
+                    SET issued_count = issued_count + excluded.issued_count
+                """, (review_on, len(rows)))
             return tuple(VocabularyEntry(russian, english) for _, russian, english, _ in rows)

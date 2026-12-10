@@ -12,6 +12,4 @@
 
 Описание структуры репозитория /docs/rep_struct.md
 
-Примеры, как должно работать /docs/examples.md
-
 [Работа с ветками](docs/branches.md)
