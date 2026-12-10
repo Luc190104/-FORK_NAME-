@@ -13,11 +13,10 @@ from pathlib import Path
 from statistics import mean
 from time import perf_counter
 
-from rag.mocks.mock_rag import MockRAGAgent
 from rag.src.agent import RAGAgent
 from rag.src.gigachat import GigaChatClient
 from rag.src.router import classify_request, handle_request
-from shared.database import SQLiteVocabularyStore
+from database import SQLiteVocabularyStore
 
 RAG_DIR = Path(__file__).resolve().parents[1]
 DATASETS = RAG_DIR / "datasets"
@@ -87,7 +86,7 @@ def vocabulary_metrics(entries) -> dict:
     }
 
 
-def run_evaluation(use_mock: bool = False, max_files_for_refresh: int = 30) -> Path:
+def run_evaluation(max_files_for_refresh: int = 30) -> Path:
     if max_files_for_refresh < 1:
         raise ValueError("Число файлов для обновления словаря должно быть положительным.")
     pkm_dir = DATASETS / "synthetic_pkm"
@@ -107,17 +106,12 @@ def run_evaluation(use_mock: bool = False, max_files_for_refresh: int = 30) -> P
         for path in sorted(pkm_dir.glob("*.md"))[:max_files_for_refresh]:
             (subset / path.name).write_bytes(path.read_bytes())
 
-        if use_mock:
-            full = MockRAGAgent(store=store, directories=[pkm_dir])
-            refresh = full
-            chat = None
-        else:
-            chat = GigaChatClient()
-            chat.chat([{"role": "user", "content": "Ответь одним словом: готов."}])
-            full = RAGAgent(store=store, directories=[pkm_dir], llm_client=chat)
-            refresh = RAGAgent(store=store, directories=[subset], llm_client=chat)
-            row["embedding_model"] = full.index.embeddings.model
-            row.update(semantic_metrics(full, cases))
+        chat = GigaChatClient()
+        chat.chat([{"role": "user", "content": "Ответь одним словом: готов."}])
+        full = RAGAgent(store=store, directories=[pkm_dir], llm_client=chat)
+        refresh = RAGAgent(store=store, directories=[subset], llm_client=chat)
+        row["embedding_model"] = full.index.embeddings.model
+        row.update(semantic_metrics(full, cases))
 
         for case in requests:
             kind = classify_request(case["query"])
@@ -132,17 +126,17 @@ def run_evaluation(use_mock: bool = False, max_files_for_refresh: int = 30) -> P
             bool(re.search("[А-Яа-яЁё]", entry.russian) and re.search("[A-Za-z]", entry.english))
             for entry in entries
         )
-        if not use_mock and max_files_for_refresh >= 30:
+        if max_files_for_refresh >= 30:
             row.update(vocabulary_metrics(entries))
         row.update(
             timestamp_utc=stamp,
-            model=chat.model if chat else "MockRAGAgent",
+            model=chat.model,
             dataset="synthetic_pkm_30x200",
             routing_cases=len(routing),
             request_type_accuracy=mean(classify_request(query) == expected for query, expected in routing),
             vocabulary_pairs=len(entries),
             vocabulary_pair_format_rate=well_formed / len(entries) if entries else "",
-            gigachat_total_tokens=chat.total_tokens if chat else 0,
+            gigachat_total_tokens=chat.total_tokens,
             avg_latency_overall_sec=mean(value for times in latencies.values() for value in times),
         )
         for kind, times in sorted(latencies.items()):
@@ -160,7 +154,6 @@ def run_evaluation(use_mock: bool = False, max_files_for_refresh: int = 30) -> P
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--mock", action="store_true")
     parser.add_argument("--files", type=int, default=30)
     options = parser.parse_args()
-    run_evaluation(use_mock=options.mock, max_files_for_refresh=options.files)
+    run_evaluation(max_files_for_refresh=options.files)

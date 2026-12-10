@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.request import ProxyHandler, Request, build_opener
 
-from shared.contracts.rag import SentenceMatch
+from contracts.rag import SentenceMatch
 
 
 class LocalEmbeddings:
