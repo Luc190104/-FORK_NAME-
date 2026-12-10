@@ -3,17 +3,30 @@ import logging
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
 
 import streamlit as st
 
+from app.settings import load_pkm_paths, save_pkm_paths
 from contracts import TutorAgent
 from database.sqlite_vocabulary import SQLiteVocabularyStore
-from tutor.mocks.rag import MockRag
+from rag.src.agent import RAGAgent
 from tutor.src.agent import Tutor
 from tutor.src.gigachat import GigaChat
 
 logger = logging.getLogger(__name__)
+
+
+def save_pkm_setting() -> None:
+    try:
+        save_pkm_paths(st.session_state.pkm_paths)
+    except OSError:
+        logger.exception("Не удалось сохранить пути к ПКМ")
+        st.session_state.pkm_paths_error = "Не удалось сохранить пути к папкам заметок."
+    else:
+        st.session_state.pkm_paths_error = ""
+
 
 st.title("Тьютор письменного английского")
 state = st.session_state
@@ -21,14 +34,36 @@ if "chats" not in state:
     state.chats = {}
     state.next_chat = 1
 if "store" not in state:
-    state.store = SQLiteVocabularyStore(Path(__file__).resolve().parents[1] / "database" / "vocabulary.sqlite")
-    state.rag = MockRag(state.store)
+    state.store = SQLiteVocabularyStore(ROOT / "database" / "vocabulary.sqlite")
+if "rag" not in state:
+    state.rag = RAGAgent(state.store)
 limit = st.sidebar.number_input("Карточек в день", min_value=1, max_value=30, value=5)
-directories = st.sidebar.text_area("Абсолютные пути к папкам заметок, по одному на строку")
-paths = [Path(line.strip()).expanduser() for line in directories.splitlines() if line.strip()]
-if any(not path.is_absolute() or not path.is_dir() for path in paths):
-    st.sidebar.error("Укажите абсолютные пути к существующим папкам.")
-st.sidebar.caption("RAG работает на встроенных примерах. Выбранные папки будут использоваться после подключения агента.")
+if "pkm_paths" not in state:
+    try:
+        state.pkm_paths = load_pkm_paths()
+    except (OSError, UnicodeError):
+        logger.exception("Не удалось загрузить пути к ПКМ")
+        state.pkm_paths = ""
+        state.pkm_paths_error = "Не удалось загрузить сохранённые пути к папкам заметок."
+directories = st.sidebar.text_area(
+    "Абсолютные пути к папкам заметок, по одному на строку",
+    key="pkm_paths",
+    on_change=save_pkm_setting,
+)
+if settings_error := state.get("pkm_paths_error"):
+    st.sidebar.error(settings_error)
+entered_paths = [line.strip() for line in directories.splitlines() if line.strip()]
+valid_paths = []
+for directory in entered_paths:
+    try:
+        path = Path(directory).expanduser()
+        if path.is_absolute() and path.is_dir():
+            valid_paths.append(path)
+    except (OSError, RuntimeError, ValueError):
+        continue
+if len(valid_paths) != len(entered_paths):
+    st.sidebar.error("RAG использует только доступные папки с абсолютными путями.")
+state.rag.directories = valid_paths
 if st.sidebar.button("Новый чат") or not state.chats:
     state.chats[state.next_chat] = (Tutor(GigaChat(), state.rag, state.store, limit), [])
     state.chat = state.next_chat
@@ -45,7 +80,8 @@ for role, text in messages:
 if message := st.chat_input("Карточки, перевод или рассуждение?"):
     st.chat_message("user").markdown(message)
     try:
-        answer = agent.reply(message, daily_limit=limit).text
+        with st.spinner("Тьютор отвечает…"):
+            answer = agent.reply(message, daily_limit=limit).text
     except (OSError, ValueError, RuntimeError, KeyError, IndexError):
         logger.exception("Ошибка при обработке запроса к тьютору")
         st.error("Не удалось обработать запрос к тьютору. Проверьте настройки и повторите попытку.")

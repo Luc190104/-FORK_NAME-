@@ -1,17 +1,20 @@
-"""Реализация RAG-агента по контракту shared.contracts.rag.RagAgent."""
+"""Реализация RAG-агента по общему контракту."""
 from __future__ import annotations
 
 import json
+import logging
 import re
 from collections.abc import Iterable
 from pathlib import Path
 from typing import Protocol
 
-from shared.contracts.rag import RagError, SentenceMatch, VocabularyUpdate
-from shared.database.vocabulary import VocabularyEntry, VocabularyStore, VocabularyStoreError
+from contracts.rag import RagError, SentenceMatch, VocabularyUpdate
+from database.vocabulary import VocabularyEntry, VocabularyStore, VocabularyStoreError
 
 from rag.src.gigachat import GigaChatClient
 from rag.src.embeddings import LocalEmbeddings, SearchHit, SentenceIndex
+
+logger = logging.getLogger(__name__)
 
 
 class ChatModel(Protocol):
@@ -82,6 +85,35 @@ class RAGAgent:
     def directories(self, paths: Iterable[str | Path]) -> None:
         self._directories = tuple(Path(p).expanduser().resolve() for p in paths)
         self.guard.set_directories(self._directories)
+
+    def request(self, message: str) -> str:
+        """Выполняет запрос тьютора к настроенным папкам ПКМ."""
+        try:
+            result = self._request(message.strip())
+        except (RagError, ValueError, OSError):
+            logger.exception("Ошибка запроса к RAG")
+            result = {"status": "error", "error": "Could not process the PKM request."}
+        return json.dumps(result, ensure_ascii=False)
+
+    def _request(self, message: str) -> dict:
+        limit = re.fullmatch(r"List up to ([1-9][0-9]*) topics from my PKM\.", message)
+        sentence = re.fullmatch(r"Find a Russian sentence in my PKM for this topic:\s*(\S.*)", message)
+        refresh = message == "Refresh the vocabulary from my PKM."
+        if not (limit or sentence or refresh):
+            return {"status": "error", "error": "Unknown request."}
+        if not any(root.is_dir() for root in self.guard.roots):
+            return {"status": "no_pkm"}
+        if limit:
+            topics = self.list_topics(limit=int(limit[1]))
+            if topics:
+                return {"status": "ok", "topics": topics}
+        elif sentence:
+            match = self.find_sentence(sentence[1])
+            if match:
+                return {"status": "ok", "sentence": match.text, "source_path": match.source_path}
+        else:
+            return {"status": "ok", "added_count": self.refresh_vocabulary().added_count}
+        return {"status": "not_found"}
 
     def list_topics(self, limit: int = 5) -> tuple[str, ...]:
         """Возвращает до limit уникальных тем на русском языке."""

@@ -1,6 +1,22 @@
 """Single text-in, JSON-out interface for the RAG agent."""
 
+from dataclasses import dataclass
 from typing import Protocol
+
+
+@dataclass(frozen=True)
+class SentenceMatch:
+    """A verbatim sentence and its source."""
+
+    text: str
+    source_path: str
+
+
+@dataclass(frozen=True)
+class VocabularyUpdate:
+    """Number of new entries committed to the shared vocabulary."""
+
+    added_count: int
 
 
 class RagError(RuntimeError):

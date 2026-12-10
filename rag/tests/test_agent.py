@@ -2,8 +2,8 @@ from datetime import date
 import json
 import pytest
 
-from shared.contracts.rag import RagError, SentenceMatch
-from shared.database import SQLiteVocabularyStore
+from contracts.rag import RagError, SentenceMatch
+from database import SQLiteVocabularyStore
 
 from rag.src.agent import RAGAgent
 

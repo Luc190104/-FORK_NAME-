@@ -2,7 +2,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
 from threading import Barrier
 
-from shared.database import SQLiteVocabularyStore, VocabularyEntry
+from database import SQLiteVocabularyStore, VocabularyEntry
 
 
 def test_parallel_connections_add_and_review_once(tmp_path):
