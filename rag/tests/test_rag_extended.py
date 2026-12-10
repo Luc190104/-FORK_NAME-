@@ -2,8 +2,10 @@
 
 from pathlib import Path
 
+import pytest
+
 from rag.datasets.generate_synthetic_pkm import generate_all
-from rag.evaluation.evaluate_rag import run_evaluation
+from rag.evaluation import evaluate_rag
 from rag.mocks.mock_rag import MockRAGAgent
 from rag.src.router import classify_request
 from shared.database import SQLiteVocabularyStore
@@ -41,9 +43,17 @@ def test_synthetic_pkm_generation(tmp_path: Path):
     assert 170 <= avg_words <= 240
 
 
-def test_evaluation_pipeline_mock_csv():
-    csv_path = run_evaluation(use_mock=True)
+def test_evaluation_pipeline_mock_csv(tmp_path, monkeypatch):
+    monkeypatch.setattr(evaluate_rag, "RESULTS", tmp_path)
+    csv_path = evaluate_rag.run_evaluation(use_mock=True)
     assert csv_path.exists()
     content = csv_path.read_text(encoding="utf-8")
     assert "request_type_accuracy" in content
     assert "synthetic_pkm_30x200" in content
+
+
+
+@pytest.mark.parametrize("case", evaluate_rag.semantic_cases(), ids=lambda case: case["query"])
+def test_semantic_case_has_source_and_routes_to_search(case):
+    assert (evaluate_rag.DATASETS / "synthetic_pkm" / case["source"]).is_file()
+    assert classify_request(f'Найди предложение про {case["query"]}') == "find_sentence"

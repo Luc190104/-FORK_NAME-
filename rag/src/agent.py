@@ -11,6 +11,7 @@ from shared.contracts.rag import RagError, SentenceMatch, VocabularyUpdate
 from shared.database.vocabulary import VocabularyEntry, VocabularyStore, VocabularyStoreError
 
 from rag.src.gigachat import GigaChatClient
+from rag.src.embeddings import LocalEmbeddings, SearchHit, SentenceIndex
 
 
 class ChatModel(Protocol):
@@ -60,11 +61,16 @@ class RAGAgent:
         llm_client: ChatModel | None = None,
         directories: Iterable[str | Path] = (),
         chunk_char_limit: int = 2500,
+        *,
+        embeddings: LocalEmbeddings | None = None,
+        min_similarity: float = 0.22,
     ) -> None:
         self.store = store
         self.llm: ChatModel = llm_client or GigaChatClient()
         self.chunk_char_limit = max(500, int(chunk_char_limit))
         self.guard = DirectoryGuard()
+        self.index = SentenceIndex(embeddings if embeddings is not None else LocalEmbeddings())
+        self.min_similarity = min_similarity
         self._directories: tuple[Path, ...] = ()
         self.directories = directories
 
@@ -103,41 +109,37 @@ class RAGAgent:
         except Exception as err:
             raise RagError(f"Не удалось получить список тем: {err}") from err
 
-    def find_sentence(self, topic: str) -> SentenceMatch | None:
-        """Возвращает дословное русское предложение по теме и путь к файлу, либо None."""
+    def index_documents(self) -> None:
+        self.index.update(self.guard.collect_documents())
+
+    def search_sentences(self, topic: str) -> list[SearchHit]:
         if not topic or not topic.strip():
             raise ValueError("topic must not be blank")
         try:
-            stop_words = {
-                "найди", "найти", "предложение", "предложения", "на", "русском",
-                "по", "теме", "тему", "темы", "про", "из", "в", "во", "к", "для", "с", "со",
-            }
-            raw_tokens = re.findall(r"[а-яёa-z0-9_]+", topic, flags=re.IGNORECASE)
-            keywords: list[str] = []
-            for word in raw_tokens:
-                low_w = word.lower()
-                if len(low_w) > 2 and low_w not in stop_words:
-                    keywords.append(low_w)
-                    if len(low_w) >= 6:
-                        keywords.append(low_w[:5])
-
-            for doc_path in self.guard.collect_documents():
-                raw = doc_path.read_text(encoding="utf-8", errors="ignore")
-                file_matches = any(
-                    kw in raw.lower() or kw in doc_path.stem.lower() for kw in keywords
-                )
-                cleaned_doc = re.sub(r"^#+\s*[^\n]*", "", raw, flags=re.MULTILINE)
-
-                for raw_part in re.split(r"(?<=[.!?])\s+|\n+", cleaned_doc):
-                    sentence = " ".join(raw_part.strip(" -*`#—").split())
-                    if len(sentence) < 8:
-                        continue
-                    low_s = sentence.lower()
-                    if (keywords and any(kw in low_s for kw in keywords)) or file_matches:
-                        return SentenceMatch(text=sentence, source_path=str(doc_path))
-            return None
+            self.index_documents()
+            query = topic.strip()
+            hits = self.index.search(query)
+            if hits and hits[0].score < self.min_similarity:
+                simplified = re.sub(
+                    r"^(?:найди|подбери|пришли|дай)\s+(?:мне\s+)?(?:предложение|фразу)"
+                    r"(?:\s+на русском)?\s+(?:по теме|про|о)\s+",
+                    "",
+                    query,
+                    flags=re.IGNORECASE,
+                ).strip()
+                if simplified and simplified != query:
+                    retry_hits = self.index.search(simplified)
+                    if retry_hits and retry_hits[0].score > hits[0].score:
+                        return retry_hits
+            return hits
         except Exception as err:
-            raise RagError(f"Не удалось найти предложение по теме '{topic}': {err}") from err
+            raise RagError(f"Не удалось выполнить локальный семантический поиск: {err}") from err
+
+    def find_sentence(self, topic: str) -> SentenceMatch | None:
+        hits = self.search_sentences(topic)
+        if hits and hits[0].score >= self.min_similarity:
+            return hits[0].match
+        return None
 
     def _iter_text_chunks(self) -> Iterable[str]:
         """Читает все разрешённые файлы ПКМ и режет текст на чанки для LLM."""
