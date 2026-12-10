@@ -1,2 +1,0 @@
-timestamp_utc,model,dataset,cases_total,request_type_accuracy,translation_context_accuracy,avg_latency_add_words_sec,avg_latency_find_sentence_sec,avg_latency_find_topics_sec,avg_latency_overall_sec,estimated_tokens
-20261209_233455,GigaChat-2,synthetic_pkm_30x200,10,1.0,1.0,2.3596,0.0043,0.0023,0.7103,1352
