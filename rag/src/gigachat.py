@@ -24,6 +24,7 @@ class GigaChatClient:
         self.settings = {**dotenv_values(self.env_path), **os.environ}
         self.token: str | None = self.settings.get("GIGACHAT_ACCESS_TOKEN")
         self.tls = ssl.create_default_context()
+        self.total_tokens = 0
 
         cert_path = root / "gigachat-ca.pem"
         if cert_path.is_file():
@@ -73,7 +74,11 @@ class GigaChatClient:
                         "Content-Type": "application/json",
                     },
                 )
-                return resp["choices"][0]["message"]["content"]
+                content = resp["choices"][0]["message"]["content"]
+                if not isinstance(content, str) or not content.strip():
+                    raise RuntimeError("GigaChat-2 вернул пустой ответ.")
+                self.total_tokens += int((resp.get("usage") or {}).get("total_tokens") or 0)
+                return content
             except HTTPError as err:
                 if err.code != 401 or attempt:
                     raise

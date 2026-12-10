@@ -1,0 +1,2 @@
+timestamp_utc,model,dataset,vocabulary_pairs,gigachat_total_tokens,latency_add_words_sec,vocabulary_reference_cases,vocabulary_reference_coverage,vocabulary_reference_match_rate
+20261210T181158205569Z,GigaChat-2,synthetic_pkm_30x200,180,20796,62.3246,120,1,0.8416666666666667
