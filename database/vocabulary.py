@@ -25,10 +25,17 @@ class VocabularyStore(Protocol):
         """
         ...
 
-    def take_due(self, *, today: date, limit: int = 5) -> tuple[VocabularyEntry, ...]:
+    def has_entries(self) -> bool:
+        """Return whether the vocabulary contains any entries."""
+        ...
+
+    def take_due(
+        self, *, today: date, limit: int = 5, cap_per_day: bool = False,
+    ) -> tuple[VocabularyEntry, ...]:
         """Return up to limit due entries and record their reviews atomically.
 
         Include new and overdue entries. Return an empty tuple when none
-        are due. Raise ValueError if limit is less than one.
+        are due. When capped, subtract cards already issued for that date
+        from the limit. Raise ValueError if limit is less than one.
         """
         ...
