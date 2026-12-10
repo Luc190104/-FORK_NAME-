@@ -216,3 +216,38 @@ class YandexCalDAVBackend:
             f"No free slot of at least {min_duration_minutes} minutes between "
             f"{window_start.strftime('%H:%M')} and {window_end.strftime('%H:%M')} in the next 7 days."
         )
+
+    def schedule_lesson(
+        self,
+        start_at: datetime,
+        duration_minutes: int = 30,
+        title: str = DEFAULT_LESSON_TITLE,
+        description: str = "Scheduled by AI Tutor Planner",
+    ) -> CalendarEventItem:
+        """Create a lesson VEVENT in Yandex Calendar at the agreed start_at."""
+        if duration_minutes < 1:
+            raise ValueError("duration_minutes must be at least 1")
+
+        calendar = self._get_calendar()
+        norm_start = self.normalize_dt(start_at)
+        norm_end = norm_start + timedelta(minutes=duration_minutes)
+        clean_title = title.strip() or self.DEFAULT_LESSON_TITLE
+
+        try:
+            created = calendar.save_event(
+                dtstart=norm_start,
+                dtend=norm_end,
+                summary=clean_title,
+                description=description.strip(),
+            )
+            return CalendarEventItem(
+                event_id=str(getattr(created, "url", "")),
+                title=clean_title,
+                start_at=norm_start,
+                end_at=norm_end,
+                description=description.strip(),
+            )
+        except (CalendarNotLinkedError, CalendarBackendError):
+            raise
+        except Exception as err:
+            raise CalendarBackendError(f"Failed to create lesson event in Yandex Calendar: {err}") from err
