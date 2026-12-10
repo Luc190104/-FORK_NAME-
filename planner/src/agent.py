@@ -101,7 +101,28 @@ class PlannerAgent:
 
     def _refine_plan(self, message: str, plan: dict[str, Any]) -> dict[str, Any]:
         """Deterministic validation & self-correction step in the agent decision loop."""
-        return dict(plan)
+        refined = dict(plan)
+
+        iso_match = re.search(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:\d{2})?", message)
+        if iso_match and not refined.get("start_iso"):
+            refined["start_iso"] = iso_match.group(0)
+            if refined.get("command") not in {"schedule_lesson", "find_free_slot"}:
+                refined["command"] = "schedule_lesson"
+
+        between_match = re.search(
+            r"between\s+(\d{1,2}:\d{2})\s+and\s+(\d{1,2}:\d{2})",
+            message,
+            flags=re.IGNORECASE,
+        )
+        if between_match:
+            refined["window_start"] = between_match.group(1)
+            refined["window_end"] = between_match.group(2)
+
+        dur_match = re.search(r"(\d+)\s*min", message, flags=re.IGNORECASE)
+        if dur_match and not refined.get("min_duration_minutes"):
+            refined["min_duration_minutes"] = int(dur_match.group(1))
+
+        return refined
 
     def request(self, message: str, reference_now: datetime | None = None) -> str:
         """Single contract entry point called by Tutor."""
