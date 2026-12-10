@@ -1,0 +1,65 @@
+[
+  {
+    "id": 1,
+    "query": "Обнови базу слов из моих заметок",
+    "expected_type": "add_words",
+    "topic": ""
+  },
+  {
+    "id": 2,
+    "query": "Добавь новые слова из ПКМ в словарь",
+    "expected_type": "add_words",
+    "topic": ""
+  },
+  {
+    "id": 3,
+    "query": "Пополни словарь английскими переводами",
+    "expected_type": "add_words",
+    "topic": ""
+  },
+  {
+    "id": 4,
+    "query": "Какие темы есть в моих заметках?",
+    "expected_type": "find_topics",
+    "topic": "",
+    "limit": 5
+  },
+  {
+    "id": 5,
+    "query": "Пришли 5 тем из ПКМ для практики",
+    "expected_type": "find_topics",
+    "topic": "",
+    "limit": 5
+  },
+  {
+    "id": 6,
+    "query": "Покажи список тем из моих файлов",
+    "expected_type": "find_topics",
+    "topic": "",
+    "limit": 3
+  },
+  {
+    "id": 7,
+    "query": "Найди предложение на русском по теме Программирование",
+    "expected_type": "find_sentence",
+    "topic": "Программирование"
+  },
+  {
+    "id": 8,
+    "query": "Подбери предложение по теме Нейробиология",
+    "expected_type": "find_sentence",
+    "topic": "Нейробиология"
+  },
+  {
+    "id": 9,
+    "query": "Найди фразу из заметок по теме Готовка",
+    "expected_type": "find_sentence",
+    "topic": "Готовка"
+  },
+  {
+    "id": 10,
+    "query": "Найди предложение по теме Кибербезопасность",
+    "expected_type": "find_sentence",
+    "topic": "Кибербезопасность"
+  }
+]
